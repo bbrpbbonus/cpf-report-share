@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>แชร์รายงาน CPF Report</title>
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Sukhumvit Set", "Tahoma", sans-serif;
+      background: #F8FAF9;
+      color: #1A2420;
+    }
+    .card {
+      width: min(420px, 100%);
+      background: #FFFFFF;
+      border: 1px solid #DCE5E1;
+      border-radius: 18px;
+      padding: 24px 22px;
+      box-shadow: 0 12px 34px rgba(14, 107, 71, 0.08);
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: #EAF3EF;
+      color: #0E6B47;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 18px;
+      line-height: 1.4;
+      color: #1A2420;
+    }
+    .sub {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #63736C;
+      word-break: break-word;
+    }
+    .status {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #F2F7F4;
+      color: #0E6B47;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .status.error {
+      background: #FCEAEA;
+      color: #B93838;
+    }
+    .btn {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 12px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: #0E6B47;
+      color: #FFFFFF;
+      margin-bottom: 10px;
+    }
+    .btn-secondary {
+      background: #EAF3EF;
+      color: #0E6B47;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">CPF Daily Report · Share</div>
+    <h1 id="reportTitle">รายงานปริมาณการผลิตประจำวัน</h1>
+    <p id="reportFile" class="sub">กำลังโหลดข้อมูล...</p>
+    <div id="statusBox" class="status">กำลังเชื่อมต่อ LINE...</div>
+    <button id="btnShare" class="btn btn-primary" type="button" disabled>เลือกแชท / กลุ่มที่จะแชร์</button>
+    <button id="btnCopy" class="btn btn-secondary" type="button">คัดลอกลิงก์ OneDrive</button>
+  </div>
+
+  <script>
+    // สามารถใส่ LIFF ID ไว้ตรงนี้ก็ได้ หรือส่งมาทาง ?liffId=... จาก Apps Script ก็ได้อัตโนมัติ
+    const DEFAULT_LIFF_ID = "";
+
+    function getAllParams() {
+      const merged = new URLSearchParams(window.location.search);
+      // รองรับกรณี LIFF redirect ผ่าน liff.state
+      const stateRaw = merged.get("liff.state");
+      if (stateRaw) {
+        const cleaned = stateRaw.startsWith("?") ? stateRaw.slice(1) : stateRaw;
+        const inner = new URLSearchParams(cleaned);
+        for (const [k, v] of inner.entries()) {
+          if (!merged.has(k)) merged.set(k, v);
+        }
+      }
+      return {
+        liffId: (merged.get("liffId") || DEFAULT_LIFF_ID || "").trim(),
+        title: (merged.get("title") || "รายงานปริมาณการผลิตประจำวัน").trim(),
+        file: (merged.get("file") || "ปริมาณผลิต.xlsx").trim(),
+        url: (merged.get("url") || "").trim(),
+      };
+    }
+
+    function setStatus(msg, isError = false) {
+      const box = document.getElementById("statusBox");
+      box.textContent = msg;
+      box.classList.toggle("error", Boolean(isError));
+    }
+
+    function buildFlexCard(params) {
+      const footerBtns = [];
+      if (params.url) {
+        footerBtns.push({
+          type: "button",
+          style: "primary",
+          color: "#0E6B47",
+          action: { type: "uri", label: "เปิดดูใน OneDrive", uri: params.url },
+        });
+      }
+      if (params.liffId && params.url) {
+        const shareUri =
+          "https://liff.line.me/" + params.liffId +
+          "?liffId=" + encodeURIComponent(params.liffId) +
+          "&title=" + encodeURIComponent(params.title) +
+          "&file=" + encodeURIComponent(params.file) +
+          "&url=" + encodeURIComponent(params.url);
+        if (shareUri.length <= 1000) {
+          footerBtns.push({
+            type: "button",
+            style: "secondary",
+            color: "#F5F6F8",
+            height: "sm",
+            action: { type: "uri", label: "แชร์ต่อให้แชทอื่น", uri: shareUri },
+          });
+        }
+      }
+      return {
+        type: "flex",
+        altText: "รายงาน " + params.file,
+        contents: {
+          type: "bubble",
+          size: "kilo",
+          body: {
+            type: "box",
+            layout: "vertical",
+            spacing: "sm",
+            contents: [
+              { type: "text", text: params.title, weight: "bold", size: "md", color: "#1A2420", wrap: true },
+              { type: "text", text: "ไฟล์ Excel (7 ชีต Pivot ฟิลเตอร์ได้): " + params.file, size: "xs", color: "#63736C", wrap: true },
+            ],
+          },
+          footer: {
+            type: "box",
+            layout: "vertical",
+            spacing: "sm",
+            contents: footerBtns,
+          },
+        },
+      };
+    }
+
+    const params = getAllParams();
+    document.getElementById("reportTitle").textContent = params.title;
+    document.getElementById("reportFile").textContent = "ไฟล์ Excel (7 ชีต Pivot): " + params.file;
+
+    async function doShare() {
+      const btn = document.getElementById("btnShare");
+      btn.disabled = true;
+      try {
+        if (!liff.isApiAvailable("shareTargetPicker")) {
+          setStatus("อุปกรณ์นี้ยังไม่รองรับ Share Target Picker — สามารถกดปุ่ม 'คัดลอกลิงก์ OneDrive' ด้านล่างแทนได้ครับ", true);
+          btn.disabled = false;
+          return;
+        }
+        setStatus("กำลังเปิดหน้าต่างเลือกแชท LINE...");
+        const res = await liff.shareTargetPicker([buildFlexCard(params)]);
+        if (res) {
+          setStatus("✓ แชร์การ์ดเรียบร้อยแล้ว!");
+          if (liff.isInClient()) {
+            setTimeout(() => liff.closeWindow(), 800);
+          }
+        } else {
+          setStatus("ยกเลิกการแชร์ — กดปุ่มด้านล่างเพื่อเลือกแชทใหม่ได้ครับ");
+        }
+      } catch (err) {
+        setStatus("แชร์ไม่สำเร็จ: " + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.getElementById("btnShare").addEventListener("click", doShare);
+    document.getElementById("btnCopy").addEventListener("click", async () => {
+      const txt = params.title + "\nไฟล์: " + params.file + (params.url ? "\nเปิดดูใน OneDrive: " + params.url : "");
+      try {
+        await navigator.clipboard.writeText(txt);
+        setStatus("✓ คัดลอกลิงก์เรียบร้อยแล้ว — นำไปวางในแชทอื่นได้เลย!");
+      } catch (_) {
+        setStatus("คัดลอกไม่สำเร็จ กรุณาก๊อปปี้จากลิงก์ OneDrive โดยตรง", true);
+      }
+    });
+
+    async function main() {
+      if (!params.liffId) {
+        setStatus("ยังไม่ได้ระบุ LIFF ID (กรุณาใส่ LIFF_SHARE_ID ใน Apps Script)", true);
+        return;
+      }
+      try {
+        await liff.init({ liffId: params.liffId });
+        if (!liff.isLoggedIn()) {
+          setStatus("กำลังเข้าสู่ระบบ LINE เพื่อเปิดหน้าต่างแชร์...");
+          liff.login({ redirectUri: window.location.href });
+          return;
+        }
+        document.getElementById("btnShare").disabled = false;
+        await doShare();
+      } catch (err) {
+        setStatus("เชื่อมต่อ LINE LIFF ไม่สำเร็จ: " + (err && err.message ? err.message : String(err)), true);
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>
